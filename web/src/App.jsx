@@ -1,6 +1,18 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import "./styles.css";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "http://localhost:8000";
+
+const QUICK_PROMPTS = [
+  "Spicy veg under ₹300, no peanuts, 30 min",
+  "Jain thali in Bengaluru under ₹400",
+  "Show my cart",
+  "Swap for something less spicy",
+];
+
+function formatText(text) {
+  return (text || "").replace(/\*\*/g, "");
+}
 
 export default function App() {
   const [token, setToken] = useState(() => localStorage.getItem("tg_token") || "");
@@ -13,7 +25,7 @@ export default function App() {
   const [messages, setMessages] = useState([
     {
       role: "assistant",
-      text: "Hi! Tell me what you want to order—I respect your diet, allergens, city, and budget, and I will always show a preview before placing an order.",
+      text: "Hi! Tell me what you want to order—I respect your diet, allergens, city, and budget, and I always show a preview before placing an order.",
     },
   ]);
   const [toolTrace, setToolTrace] = useState([]);
@@ -23,6 +35,12 @@ export default function App() {
   const [input, setInput] = useState("");
   const [sessionId] = useState("genie-main");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const messagesEndRef = useRef(null);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, preview]);
 
   async function refreshCart(authToken = token) {
     if (!authToken) return;
@@ -34,33 +52,39 @@ export default function App() {
 
   async function createEvalSession(e) {
     e?.preventDefault();
-    const allergens = profile.allergens
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const res = await fetch(`${API_BASE}/api/eval/token`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        diet: profile.diet,
-        allergens,
-        city: profile.city,
-        budget: Number(profile.budget) || 500,
-      }),
-    });
-    const data = await res.json();
-    if (res.ok && data.token) {
+    setError("");
+    try {
+      const allergens = profile.allergens
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const res = await fetch(`${API_BASE}/api/eval/token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          diet: profile.diet,
+          allergens,
+          city: profile.city,
+          budget: Number(profile.budget) || 500,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.token) {
+        throw new Error(data.detail || `Token failed (${res.status})`);
+      }
       localStorage.setItem("tg_token", data.token);
       setToken(data.token);
       setPreview(null);
       setActiveOrder(null);
       setToolTrace([]);
       await refreshCart(data.token);
+    } catch (err) {
+      setError(err?.message || "Could not create session token");
     }
   }
 
   useEffect(() => {
-    if (token) refreshCart(token);
+    if (token) refreshCart(token).catch(() => {});
   }, [token]);
 
   useEffect(() => {
@@ -70,10 +94,7 @@ export default function App() {
       const res = await fetch(`${API_BASE}/api/orders/${activeOrder.order_id}`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      if (res.ok) {
-        const latest = await res.json();
-        setActiveOrder(latest);
-      }
+      if (res.ok) setActiveOrder(await res.json());
     }, 5000);
     return () => clearInterval(id);
   }, [token, activeOrder]);
@@ -82,6 +103,7 @@ export default function App() {
     const text = (textOverride ?? input).trim();
     if (!text || !token || busy) return;
     setBusy(true);
+    setError("");
     if (!textOverride) setInput("");
 
     setMessages((prev) => [...prev, { role: "user", text }]);
@@ -91,190 +113,265 @@ export default function App() {
       return [...prev, { role: "assistant", text: "" }];
     });
 
-    const res = await fetch(`${API_BASE}/api/agent/chat/stream`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ message: text, session_id: sessionId }),
-    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 60000);
 
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let currentEvent = "message";
+    try {
+      const res = await fetch(`${API_BASE}/api/agent/chat/stream`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ message: text, session_id: sessionId }),
+        signal: controller.signal,
+      });
+      if (!res.ok || !res.body) {
+        const bodyText = await res.text().catch(() => "");
+        throw new Error(bodyText || `Stream failed (${res.status})`);
+      }
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() || "";
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let currentEvent = "message";
 
-      for (const line of lines) {
-        if (line.startsWith("event: ")) {
-          currentEvent = line.slice(7).trim();
-        } else if (line.startsWith("data: ")) {
-          const payload = JSON.parse(line.slice(6));
-          if (currentEvent === "tool_call") {
-            setToolTrace((prev) => [
-              ...prev,
-              { id: `${Date.now()}-${prev.length}`, tool: payload.tool, args: payload.args },
-            ]);
-          } else if (currentEvent === "tool_result") {
-            setToolTrace((prev) => {
-              const copy = [...prev];
-              for (let i = copy.length - 1; i >= 0; i--) {
-                if (copy[i].tool === payload.tool && !copy[i].result) {
-                  copy[i] = { ...copy[i], result: payload.result };
-                  break;
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+
+        for (const line of lines) {
+          if (line.startsWith("event: ")) {
+            currentEvent = line.slice(7).trim();
+          } else if (line.startsWith("data: ")) {
+            const payload = JSON.parse(line.slice(6));
+            if (currentEvent === "tool_call") {
+              setToolTrace((prev) => [
+                ...prev,
+                { id: `${Date.now()}-${prev.length}`, tool: payload.tool, args: payload.args },
+              ]);
+            } else if (currentEvent === "tool_result") {
+              setToolTrace((prev) => {
+                const copy = [...prev];
+                for (let i = copy.length - 1; i >= 0; i--) {
+                  if (copy[i].tool === payload.tool && !copy[i].result) {
+                    copy[i] = { ...copy[i], result: payload.result };
+                    break;
+                  }
                 }
+                return copy;
+              });
+              if (payload.result?.order_id) {
+                setActiveOrder(payload.result);
+                setPreview(null);
               }
-              return copy;
-            });
-            if (payload.result?.order_id) {
-              setActiveOrder(payload.result);
-              setPreview(null);
+            } else if (currentEvent === "preview") {
+              setPreview(payload);
+            } else if (currentEvent === "error") {
+              setError(payload.message || "Agent error");
+            } else if (currentEvent === "message") {
+              setMessages((prev) => {
+                const copy = [...prev];
+                if (assistantIdx !== null && copy[assistantIdx]) {
+                  copy[assistantIdx] = { ...copy[assistantIdx], text: payload.text || "" };
+                }
+                return copy;
+              });
             }
-          } else if (currentEvent === "preview") {
-            setPreview(payload);
-          } else if (currentEvent === "message") {
-            setMessages((prev) => {
-              const copy = [...prev];
-              if (assistantIdx !== null && copy[assistantIdx]) {
-                copy[assistantIdx] = { ...copy[assistantIdx], text: payload.text || "" };
-              }
-              return copy;
-            });
           }
         }
       }
+    } catch (err) {
+      const msg = err?.name === "AbortError" ? "Request timed out after 60s" : err?.message || "Chat failed";
+      setError(msg);
+      setMessages((prev) => {
+        const copy = [...prev];
+        if (assistantIdx !== null && copy[assistantIdx] && !copy[assistantIdx].text) {
+          copy[assistantIdx] = { ...copy[assistantIdx], text: "Could not complete response." };
+        }
+        return copy;
+      });
+    } finally {
+      clearTimeout(timer);
+      await refreshCart(token).catch(() => {});
+      setBusy(false);
     }
-
-    await refreshCart(token);
-    setBusy(false);
   }
 
+  const subtotal = Number(cart?.subtotal || 0);
+  const budget = Number(cart?.budget || profile.budget || 500);
+  const budgetPct = Math.min(100, Math.round((subtotal / Math.max(1, budget)) * 100));
+
   return (
-    <div style={{ fontFamily: "system-ui, sans-serif", maxWidth: 1200, margin: "0 auto", padding: 16 }}>
-      <h2>Twiggy Genie</h2>
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="brand">
+          <div className="brand-mark">TG</div>
+          <div>
+            <h1>Twiggy Genie</h1>
+            <span>Guardrailed MCP Food Concierge</span>
+          </div>
+        </div>
 
-      <form onSubmit={createEvalSession} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
-        <select value={profile.diet} onChange={(e) => setProfile({ ...profile, diet: e.target.value })}>
-          <option value="veg">veg</option>
-          <option value="jain">jain</option>
-          <option value="eggetarian">eggetarian</option>
-          <option value="nonveg">nonveg</option>
-        </select>
-        <input
-          placeholder="allergens (comma sep)"
-          value={profile.allergens}
-          onChange={(e) => setProfile({ ...profile, allergens: e.target.value })}
-        />
-        <input
-          placeholder="city"
-          value={profile.city}
-          onChange={(e) => setProfile({ ...profile, city: e.target.value })}
-        />
-        <input
-          type="number"
-          placeholder="budget"
-          value={profile.budget}
-          onChange={(e) => setProfile({ ...profile, budget: e.target.value })}
-          style={{ width: 90 }}
-        />
-        <button type="submit">{token ? "New Eval Token" : "Create Token"}</button>
-        {token && <span style={{ fontSize: 12, opacity: 0.75 }}>Token: {token.slice(0, 18)}...</span>}
-      </form>
+        <form className="profile-bar" onSubmit={createEvalSession}>
+          <div className="field">
+            <label>Diet</label>
+            <select value={profile.diet} onChange={(e) => setProfile({ ...profile, diet: e.target.value })}>
+              <option value="veg">veg</option>
+              <option value="jain">jain</option>
+              <option value="eggetarian">eggetarian</option>
+              <option value="nonveg">nonveg</option>
+            </select>
+          </div>
+          <div className="field">
+            <label>Allergens</label>
+            <input
+              value={profile.allergens}
+              onChange={(e) => setProfile({ ...profile, allergens: e.target.value })}
+              placeholder="peanuts"
+              style={{ width: 115 }}
+            />
+          </div>
+          <div className="field">
+            <label>City</label>
+            <input
+              value={profile.city}
+              onChange={(e) => setProfile({ ...profile, city: e.target.value })}
+              style={{ width: 110 }}
+            />
+          </div>
+          <div className="field">
+            <label>Budget ₹</label>
+            <input
+              type="number"
+              value={profile.budget}
+              onChange={(e) => setProfile({ ...profile, budget: e.target.value })}
+              style={{ width: 82 }}
+            />
+          </div>
+          <button className="btn btn-secondary" type="submit">
+            {token ? "New Session" : "Create Session"}
+          </button>
+          {token && <span className="token-pill">{token.slice(0, 14)}…</span>}
+        </form>
+      </header>
 
-      <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 16 }}>
-        <div style={{ border: "1px solid #ddd", borderRadius: 8, padding: 12 }}>
-          <div style={{ height: 380, overflowY: "auto", display: "flex", flexDirection: "column", gap: 8 }}>
-            {messages.map((m, i) => (
-              <div
-                key={i}
-                style={{
-                  alignSelf: m.role === "user" ? "flex-end" : "flex-start",
-                  background: m.role === "user" ? "#e8f0fe" : "#f5f5f5",
-                  padding: "8px 12px",
-                  borderRadius: 8,
-                  maxWidth: "85%",
-                  whiteSpace: "pre-wrap",
-                }}
-              >
-                <strong>{m.role}:</strong> {m.text}
-              </div>
+      {error && <div className="banner-err">{error}</div>}
+
+      <main className="main-grid">
+        <section className="card chat-card">
+          <div className="chips">
+            {QUICK_PROMPTS.map((q) => (
+              <button key={q} type="button" className="chip" disabled={!token || busy} onClick={() => sendMessage(q)}>
+                {q}
+              </button>
             ))}
           </div>
 
+          <div className="messages">
+            {messages.map((m, i) => (
+              <div key={i} className={`msg ${m.role}`}>
+                {formatText(m.text) || (busy && m.role === "assistant" ? "Thinking…" : "")}
+              </div>
+            ))}
+            <div ref={messagesEndRef} />
+          </div>
+
           {preview && (
-            <div style={{ border: "1px solid #f0ad4e", background: "#fff9eb", padding: 10, borderRadius: 8, marginTop: 8 }}>
-              <strong>Order Preview ({preview.confirmation_id})</strong>
-              <div>Restaurant: {preview.restaurant_name} | Total: ₹{preview.total_amount} | ETA: {preview.estimated_eta_minutes}m</div>
-              {preview.requires_high_value_confirmation && (
-                <div style={{ color: "#b45309", fontWeight: 600 }}>Above ₹2,000 — please confirm carefully.</div>
-              )}
-              <button onClick={() => sendMessage("yes")} disabled={busy} style={{ marginTop: 6 }}>
-                Confirm Order (yes)
-              </button>
+            <div className="preview-box">
+              <div className="preview-head">
+                <span>Order Preview · {preview.restaurant_name}</span>
+                <span>₹{preview.total_amount} · ETA {preview.estimated_eta_minutes}m</span>
+              </div>
+              <div style={{ fontSize: 12, color: "var(--muted)" }}>
+                Confirmation ID: <code>{preview.confirmation_id}</code>
+                {preview.requires_high_value_confirmation && " · High-value order (> ₹2,000)"}
+              </div>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button className="btn btn-primary" disabled={busy} onClick={() => sendMessage("yes")}>
+                  Confirm & Place Order
+                </button>
+                <button className="btn btn-secondary" disabled={busy} onClick={() => setPreview(null)}>
+                  Dismiss
+                </button>
+              </div>
             </div>
           )}
 
-          <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+          <div className="composer">
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && sendMessage()}
-              placeholder="e.g. spicy veg under ₹300, no peanuts, 30 min"
-              style={{ flex: 1, padding: 8 }}
+              placeholder={token ? "Ask for dishes, filters, edits, or reply yes…" : "Create a session first…"}
+              disabled={!token || busy}
             />
-            <button onClick={() => sendMessage()} disabled={busy || !token}>
-              {busy ? "Thinking..." : "Send"}
+            <button className="btn btn-primary" onClick={() => sendMessage()} disabled={!token || busy}>
+              {busy ? "Working…" : "Send"}
             </button>
           </div>
-        </div>
+        </section>
 
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <div style={{ border: "1px solid #ddd", borderRadius: 8, padding: 12 }}>
-            <h4>Live Cart</h4>
-            {!cart || cart.items?.length === 0 ? (
-              <div style={{ fontSize: 13, opacity: 0.7 }}>Cart is empty</div>
+        <aside className="rail">
+          <section className="card rail-card">
+            <h3>
+              <span>Live Cart</span>
+              <span style={{ fontSize: 12, color: "var(--muted)" }}>₹{subtotal} / ₹{budget}</span>
+            </h3>
+            {!cart?.items?.length ? (
+              <div style={{ fontSize: 13, color: "var(--muted)" }}>Your cart is empty.</div>
             ) : (
               <>
                 {cart.items.map((it) => (
-                  <div key={it.dish_id} style={{ fontSize: 13, marginBottom: 4 }}>
-                    {it.quantity}× {it.name} — ₹{it.line_total}
+                  <div key={it.dish_id} className="cart-row">
+                    <span>{it.quantity}× {it.name}</span>
+                    <strong>₹{it.line_total}</strong>
                   </div>
                 ))}
-                <hr />
-                <div>Subtotal: ₹{cart.subtotal} (Budget: ₹{cart.budget})</div>
+                <div className={`meter ${subtotal > budget ? "over" : ""}`}>
+                  <div style={{ width: `${budgetPct}%` }} />
+                </div>
               </>
             )}
-          </div>
+          </section>
 
           {activeOrder && (
-            <div style={{ border: "1px solid #ddd", borderRadius: 8, padding: 12 }}>
-              <h4>Order Status</h4>
-              <div>ID: {activeOrder.order_id}</div>
-              <div>Status: <strong>{activeOrder.status}</strong></div>
-              <div>ETA: {activeOrder.eta_minutes} mins</div>
-            </div>
+            <section className="card rail-card">
+              <h3>
+                <span>Order Tracker</span>
+                <span className="status-badge">{activeOrder.status}</span>
+              </h3>
+              <div style={{ fontSize: 13 }}>Order: <code>{activeOrder.order_id}</code></div>
+              <div style={{ fontSize: 13, color: "var(--muted)", marginTop: 4 }}>
+                ETA: ~{activeOrder.eta_minutes} mins
+              </div>
+            </section>
           )}
 
-          <div style={{ border: "1px solid #ddd", borderRadius: 8, padding: 12 }}>
-            <h4>Tool Call Trace</h4>
-            <div style={{ maxHeight: 220, overflowY: "auto", fontSize: 12 }}>
-              {toolTrace.map((t) => (
-                <div key={t.id} style={{ borderBottom: "1px solid #eee", padding: "6px 0" }}>
-                  <div><strong>{t.tool}</strong>({JSON.stringify(t.args)})</div>
-                  {t.result && <pre style={{ margin: 0, whiteSpace: "pre-wrap" }}>{JSON.stringify(t.result).slice(0, 220)}</pre>}
-                </div>
-              ))}
+          <section className="card rail-card">
+            <h3>
+              <span>Tool Call Trace</span>
+              <span style={{ fontSize: 12, color: "var(--muted)" }}>{toolTrace.length}</span>
+            </h3>
+            <div className="trace-list">
+              {!toolTrace.length ? (
+                <div style={{ fontSize: 12, color: "var(--muted)" }}>No tool calls yet.</div>
+              ) : (
+                toolTrace.map((t) => (
+                  <div key={t.id} className="trace-item">
+                    <code>{t.tool}</code>
+                    <span>({JSON.stringify(t.args)})</span>
+                    {t.result && <pre>{JSON.stringify(t.result).slice(0, 240)}</pre>}
+                  </div>
+                ))
+              )}
             </div>
-          </div>
-        </div>
-      </div>
+          </section>
+        </aside>
+      </main>
     </div>
   );
 }
