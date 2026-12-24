@@ -31,3 +31,19 @@ Evaluated against 25 intents from `twiggy_genie_v1/intents.json` using `gemini-3
 | Avg Tool Calls / Intent | 3.16 |
 | Avg Latency / Intent | 26.24 s |
 | Estimated Cost (25 intents) | ~$0.0075 |
+
+# Twiggy Genie
+
+Guardrailed food-ordering commerce API, remote Streamable HTTP MCP server (`/mcp`), and streaming React/Vite agent (`web/`) backed by FastAPI, SQLAlchemy async, and Neon PostgreSQL.
+
+## Dataset & Seed
+- Seeded from `twiggy_genie_v1`: **120 restaurants** (`R001`–`R120`) and **3,000 dishes** (`D0001`–`D3000`).
+- Server-side `guardrails.py` enforces diet (`veg`, `jain`, `eggetarian`, `nonveg`), allergen blocking, open-restaurant status, and high-value (> ₹2,000) re-confirmation.
+
+## How to Get a Test Token (Evaluator Contract)
+Provision an isolated user session and bearer token via `POST /api/eval/token`:
+
+```bash
+curl -X POST http://localhost:8000/api/eval/token \
+  -H "Content-Type: application/json" \
+  -d '{"diet":"veg","allergens":["peanuts"],"city":"Bengaluru","budget":500}'
