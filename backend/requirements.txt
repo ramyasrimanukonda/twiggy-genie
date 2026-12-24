@@ -3,7 +3,7 @@ uvicorn
 sqlalchemy
 asyncpg
 pydantic
-mcp
+mcp<2
 httpx
 python-dotenv
 
