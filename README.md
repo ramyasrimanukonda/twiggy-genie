@@ -18,3 +18,16 @@ POST /api/eval/token with diet, allergens, city, and budget; use the returned to
 
 ## AI Usage Log
 - Initial scaffold created on 2026-12-22.
+
+## Evaluation Results (M6 — `evals/run_evals.py`)
+
+Evaluated against 25 intents from `twiggy_genie_v1/intents.json` using `gemini-3.5-flash-lite` over live FastAPI + Neon PostgreSQL.
+
+| Metric | Value |
+| :--- | :--- |
+| Intents Run | 25 |
+| Task Success Rate | **100.0%** (25 / 25) |
+| Constraint Violations | **0** |
+| Avg Tool Calls / Intent | 3.16 |
+| Avg Latency / Intent | 26.24 s |
+| Estimated Cost (25 intents) | ~$0.0075 |
