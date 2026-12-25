@@ -272,6 +272,31 @@ body {
   font-size: 14px;
 }
 
+.btn-voice {
+  height: 42px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-voice.listening {
+  background: #fef2f2;
+  border-color: #f87171;
+  color: var(--err);
+}
+
+.btn-voice.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .rail {
   display: flex;
   flex-direction: column;
@@ -340,6 +365,7 @@ body {
   padding: 8px 10px;
   background: var(--surface-2);
   font-size: 12px;
+  overflow-x: hidden;
 }
 
 .trace-item code {
@@ -351,6 +377,7 @@ body {
   margin: 6px 0 0;
   white-space: pre-wrap;
   word-break: break-word;
+  overflow-wrap: anywhere;
   color: var(--muted);
   font-size: 11px;
 }

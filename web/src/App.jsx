@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import "./styles.css";
 
-const API_BASE = import.meta.env.VITE_API_BASE || "http://localhost:8000";
+const API_BASE = (import.meta.env.VITE_API_BASE || "http://localhost:8000").replace(/\/+$/, "");
 
 const QUICK_PROMPTS = [
   "Spicy veg under ₹300, no peanuts, 30 min",
@@ -36,11 +36,91 @@ export default function App() {
   const [sessionId] = useState("genie-main");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [listening, setListening] = useState(false);
+  const [voiceOut, setVoiceOut] = useState(true);
+
   const messagesEndRef = useRef(null);
+  const recognitionRef = useRef(null);
+  const lastSpokenIdxRef = useRef(-1);
+
+  const speechSupported =
+    typeof window !== "undefined" &&
+    Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+
+  function speakText(text) {
+    if (!voiceOut || typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    const clean = formatText(text).trim();
+    if (!clean) return;
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(clean);
+    utter.lang = "en-IN";
+    utter.rate = 1.02;
+    window.speechSynthesis.speak(utter);
+  }
+
+  function toggleMic() {
+    if (!speechSupported || !token || busy) return;
+
+    if (listening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setListening(false);
+      return;
+    }
+
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const rec = new SpeechRec();
+    rec.lang = "en-IN";
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+
+    let finalTranscript = "";
+    setError("");
+    setListening(true);
+
+    rec.onresult = (event) => {
+      let interim = "";
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const transcript = event.results[i][0].transcript;
+        if (event.results[i].isFinal) {
+          finalTranscript += transcript;
+        } else {
+          interim += transcript;
+        }
+      }
+      setInput((finalTranscript + interim).trim());
+    };
+
+    rec.onerror = (event) => {
+      setError(`Mic error: ${event.error || "could not capture speech"}`);
+      setListening(false);
+    };
+
+    rec.onend = () => {
+      setListening(false);
+      const spoken = finalTranscript.trim();
+      if (spoken) {
+        sendMessage(spoken);
+      }
+    };
+
+    recognitionRef.current = rec;
+    rec.start();
+  }
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, preview]);
+
+  useEffect(() => {
+    if (busy || !voiceOut) return;
+    const lastIdx = messages.length - 1;
+    if (lastIdx <= 0 || lastIdx === lastSpokenIdxRef.current) return;
+    const lastMsg = messages[lastIdx];
+    if (lastMsg?.role === "assistant" && lastMsg.text?.trim()) {
+      lastSpokenIdxRef.current = lastIdx;
+      speakText(lastMsg.text);
+    }
+  }, [busy, messages, voiceOut]);
 
   async function refreshCart(authToken = token) {
     if (!authToken) return;
@@ -77,6 +157,7 @@ export default function App() {
       setPreview(null);
       setActiveOrder(null);
       setToolTrace([]);
+      lastSpokenIdxRef.current = -1;
       await refreshCart(data.token);
     } catch (err) {
       setError(err?.message || "Could not create session token");
@@ -302,11 +383,34 @@ export default function App() {
           )}
 
           <div className="composer">
+            <button
+              type="button"
+              className={`btn-voice ${listening ? "listening" : ""}`}
+              onClick={toggleMic}
+              disabled={!token || busy || !speechSupported}
+              title={speechSupported ? "Speak your order" : "Speech recognition not supported in this browser"}
+            >
+              {listening ? "Listening…" : "Mic"}
+            </button>
+            <button
+              type="button"
+              className={`btn-voice ${voiceOut ? "active" : ""}`}
+              onClick={() => {
+                const next = !voiceOut;
+                setVoiceOut(next);
+                if (!next && typeof window !== "undefined" && "speechSynthesis" in window) {
+                  window.speechSynthesis.cancel();
+                }
+              }}
+              title="Toggle spoken replies"
+            >
+              {voiceOut ? "Voice On" : "Voice Off"}
+            </button>
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && sendMessage()}
-              placeholder={token ? "Ask for dishes, filters, edits, or reply yes…" : "Create a session first…"}
+              placeholder={token ? "Ask for dishes, filters, edits, or speak…" : "Create a session first…"}
               disabled={!token || busy}
             />
             <button className="btn btn-primary" onClick={() => sendMessage()} disabled={!token || busy}>
