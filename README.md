@@ -47,3 +47,10 @@ Provision an isolated user session and bearer token via `POST /api/eval/token`:
 curl -X POST http://localhost:8000/api/eval/token \
   -H "Content-Type: application/json" \
   -d '{"diet":"veg","allergens":["peanuts"],"city":"Bengaluru","budget":500}'
+
+  ## Bonus Features
+
+### Voice Ordering (Speech In & Out)
+- **Speech-to-Text (Mic Input):** Uses the browser Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`, configured for `en-IN`) so users can speak orders directly into the chat composer.
+- **Text-to-Speech (Spoken Replies):** Uses `window.speechSynthesis` with a **Voice On / Voice Off** toggle so assistant responses are read aloud automatically after streaming completes.
+- **Safety:** Voice-transcribed requests flow through the exact same MCP guardrails, cart validation, and single-use `confirmation_id` preview flow as typed prompts.
