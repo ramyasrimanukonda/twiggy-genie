@@ -54,3 +54,9 @@ curl -X POST http://localhost:8000/api/eval/token \
 - **Speech-to-Text (Mic Input):** Uses the browser Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`, configured for `en-IN`) so users can speak orders directly into the chat composer.
 - **Text-to-Speech (Spoken Replies):** Uses `window.speechSynthesis` with a **Voice On / Voice Off** toggle so assistant responses are read aloud automatically after streaming completes.
 - **Safety:** Voice-transcribed requests flow through the exact same MCP guardrails, cart validation, and single-use `confirmation_id` preview flow as typed prompts.
+
+## Bonus Features
+
+- **Voice Ordering (Speech In & Out):** Browser Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition` for `en-IN` mic input + `window.speechSynthesis` with a **Voice On / Voice Off** toggle).
+- **Hinglish & Tenglish (Telhinglish) Support:** System prompt and quick-prompt chips support casual Hindi-English and Telugu-English requests (e.g., `"Bhai spicy veg under ₹300, jaldi bhejo"` / `"Lunch ki manchi veg meal chupinchu under ₹350"`) while preserving strict `preview_order` and `confirmation_id` guardrails.
+- **Time-of-Day Smart Suggestions:** Dynamic IST-aware context badge and prompt chips adapt automatically between Morning Breakfast, Lunch Specials, Evening Snacks, and Late-Night Cravings.

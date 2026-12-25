@@ -3,12 +3,54 @@ import "./styles.css";
 
 const API_BASE = (import.meta.env.VITE_API_BASE || "http://localhost:8000").replace(/\/+$/, "");
 
-const QUICK_PROMPTS = [
-  "Spicy veg under ₹300, no peanuts, 30 min",
-  "Jain thali in Bengaluru under ₹400",
-  "Show my cart",
-  "Swap for something less spicy",
-];
+function getTimeContext() {
+  const istHour = new Date(
+    new Date().toLocaleString("en-US", { timeZone: "Asia/Kolkata" })
+  ).getHours();
+
+  if (istHour < 11) {
+    return {
+      label: "Morning Breakfast",
+      prompts: [
+        "Light veg breakfast under ₹250",
+        "Idli or dosa near Bengaluru, no peanuts",
+        "Bhai nashta ke liye kuch veg under ₹200",
+        "Tiffin ki emaina veg dish cheppu under ₹250",
+      ],
+    };
+  }
+  if (istHour < 16) {
+    return {
+      label: "Lunch Specials",
+      prompts: [
+        "Jain thali in Bengaluru under ₹400",
+        "Spicy veg lunch under ₹300, no peanuts",
+        "Bhai lunch ke liye veg biryani under ₹300",
+        "Lunch ki manchi veg meal chupinchu under ₹350",
+      ],
+    };
+  }
+  if (istHour < 20) {
+    return {
+      label: "Evening Snacks",
+      prompts: [
+        "Crispy veg snack under ₹250, 30 min",
+        "No-peanut evening bites in Bengaluru",
+        "Bhai shaam ke liye kuch spicy under ₹250",
+        "Evening snack ki emaina veg item under ₹200",
+      ],
+    };
+  }
+  return {
+    label: "Late-Night Cravings",
+    prompts: [
+      "Veg comfort dinner under ₹350, no peanuts",
+      "Swap for something less spicy",
+      "Bhai raat ke liye spicy veg under ₹300, jaldi bhejo",
+      "Night dinner ki light veg item cheppu under ₹300",
+    ],
+  };
+}
 
 function formatText(text) {
   return (text || "").replace(/\*\*/g, "");
@@ -38,6 +80,8 @@ export default function App() {
   const [error, setError] = useState("");
   const [listening, setListening] = useState(false);
   const [voiceOut, setVoiceOut] = useState(true);
+
+  const timeContext = getTimeContext();
 
   const messagesEndRef = useRef(null);
   const recognitionRef = useRef(null);
@@ -345,8 +389,17 @@ export default function App() {
       <main className="main-grid">
         <section className="card chat-card">
           <div className="chips">
-            {QUICK_PROMPTS.map((q) => (
-              <button key={q} type="button" className="chip" disabled={!token || busy} onClick={() => sendMessage(q)}>
+            <span className="token-pill" style={{ flexShrink: 0 }}>
+              {timeContext.label}
+            </span>
+            {timeContext.prompts.map((q) => (
+              <button
+                key={q}
+                type="button"
+                className="chip"
+                disabled={!token || busy}
+                onClick={() => sendMessage(q)}
+              >
                 {q}
               </button>
             ))}

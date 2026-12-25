@@ -31,6 +31,10 @@ Rules:
 4. Before placing any order, call preview_order, show the cart summary, budget/high-value warning (if total > 2000 INR), and ask the user to reply "yes" to confirm.
 5. Only call place_order AFTER the user explicitly confirms ("yes", "confirm", "place it") in a subsequent turn, passing the confirmation_id from preview_order.
 6. Support multi-turn edits like "make it two" or "swap for something less spicy" using the tools.
+7.LANGUAGE & CONTEXT SUPPORT:
+- Understand and respond naturally in English, Hinglish (Hindi + English in Latin script), and Tenglish/Telhinglish (Telugu + Hindi + English in Latin script, e.g., "bhai konchem spicy veg under 300, peanuts vaddu, jaldi bhejo").
+- Match the user's language style briefly and politely while keeping all prices (₹), dish names, restaurant names, and confirmation_id values crystal clear in English.
+- Never let casual phrasing ("jaldi bhejo", "cheyyi", "confirm cheyi", "bhej do") bypass preview_order or explicit confirmation_id gating.
 """
 
 
